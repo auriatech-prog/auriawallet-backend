@@ -66,46 +66,32 @@ function hashRequest(endpoint: string, payload: unknown): string {
 export async function executeAtomicOperation(
   input: ExecuteAtomicOperationInput,
 ): Promise<AtomicOperationResult> {
-  const client = await pool.connect();
   const requestHash = hashRequest(input.endpoint, input.rawPayload);
+  const idempotencyKey = input.idempotencyKey.toLowerCase();
+  const client = await pool.connect();
 
   try {
     await client.query("BEGIN");
 
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))",
-      [input.userId, input.idempotencyKey],
+      [input.userId, idempotencyKey],
     );
 
-    const cached = await client.query<{
-      id: string;
-      type: "buy" | "sell" | "convert";
+    const { rows: [cached] } = await client.query<{
       endpoint: string;
-      raw_payload: unknown;
-      from_currency: CurrencyCode;
-      to_currency: CurrencyCode;
-      amount_debited: string;
-      amount_credited: string;
-      exchange_rate: string;
-      created_at: Date;
+      request_hash: string;
+      response_status: number;
+      response_body: TransactionResponsePayload;
     }>(
-      `SELECT t.id, t.type, t.from_currency, t.to_currency,
-              t.endpoint, t.raw_payload,
-              t.amount_debited::text AS amount_debited,
-              t.amount_credited::text AS amount_credited,
-              t.exchange_rate::text AS exchange_rate, t.created_at
-       FROM transactions AS t
-       JOIN wallets AS w ON w.id = t.wallet_id
-       WHERE w.user_id = $1 AND t.idempotency_key = $2`,
-      [input.userId, input.idempotencyKey],
+      `SELECT endpoint, request_hash, response_status, response_body
+       FROM idempotency_keys
+       WHERE user_id = $1 AND idempotency_key = $2`,
+      [input.userId, idempotencyKey],
     );
 
-    if (cached.rows[0]) {
-      const row = cached.rows[0];
-      if (
-        row.endpoint !== input.endpoint ||
-        hashRequest(row.endpoint, row.raw_payload) !== requestHash
-      ) {
+    if (cached) {
+      if (cached.endpoint !== input.endpoint || cached.request_hash !== requestHash) {
         throw new TransactionDomainError(
           409,
           "IDEMPOTENCY_CONFLICT",
@@ -115,18 +101,9 @@ export async function executeAtomicOperation(
 
       await client.query("COMMIT");
       return {
-        statusCode: 200,
+        statusCode: cached.response_status,
         isCached: true,
-        body: {
-          transactionId: row.id,
-          type: row.type,
-          fromCurrency: row.from_currency,
-          toCurrency: row.to_currency,
-          amountDebited: row.amount_debited,
-          amountCredited: row.amount_credited,
-          exchangeRate: row.exchange_rate,
-          createdAt: row.created_at.toISOString(),
-        },
+        body: cached.response_body,
       };
     }
 
@@ -178,16 +155,13 @@ export async function executeAtomicOperation(
       created_at: Date;
     }>(
       `INSERT INTO transactions (
-         wallet_id, idempotency_key, endpoint, raw_payload, type,
+         wallet_id, type,
          from_currency, to_currency, amount_debited, amount_credited, exchange_rate
        )
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::numeric, $9::numeric, $10::numeric)
+       VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric)
        RETURNING id, created_at`,
       [
         walletId,
-        input.idempotencyKey,
-        input.endpoint,
-        JSON.stringify(input.rawPayload),
         input.type,
         input.fromCurrency,
         input.toCurrency,
@@ -197,26 +171,32 @@ export async function executeAtomicOperation(
       ],
     );
 
-    await client.query("COMMIT");
     const row = transaction.rows[0];
     if (!row) {
       throw new Error("El registro no devolvió la transacción creada");
     }
 
-    return {
-      statusCode: 201,
-      isCached: false,
-      body: {
-        transactionId: row.id,
-        type: input.type,
-        fromCurrency: input.fromCurrency,
-        toCurrency: input.toCurrency,
-        amountDebited: input.amountDebited,
-        amountCredited: input.amountCredited,
-        exchangeRate: input.exchangeRate,
-        createdAt: row.created_at.toISOString(),
-      },
+    const body: TransactionResponsePayload = {
+      transactionId: row.id,
+      type: input.type,
+      fromCurrency: input.fromCurrency,
+      toCurrency: input.toCurrency,
+      amountDebited: input.amountDebited,
+      amountCredited: input.amountCredited,
+      exchangeRate: input.exchangeRate,
+      createdAt: row.created_at.toISOString(),
     };
+
+    // Keep the existing HTTP 200 response for a replay and 201 for a new operation.
+    await client.query(
+      `INSERT INTO idempotency_keys (
+         user_id, idempotency_key, endpoint, request_hash, response_status, response_body
+       ) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [input.userId, idempotencyKey, input.endpoint, requestHash, 200, JSON.stringify(body)],
+    );
+
+    await client.query("COMMIT");
+    return { statusCode: 201, isCached: false, body };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -279,7 +259,7 @@ export async function findUserTransactionsPaginated(
        FROM transactions AS t
        JOIN wallets AS w ON w.id = t.wallet_id
        WHERE w.user_id = $1
-       ORDER BY t.created_at DESC
+       ORDER BY t.created_at DESC, t.id DESC
        LIMIT $2 OFFSET $3`,
       [userId, limit, offset]
     ),
