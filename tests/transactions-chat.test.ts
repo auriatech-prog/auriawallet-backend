@@ -4,7 +4,6 @@ import {
   hasEnoughFunds,
   multiplyMoney,
   subtractMoney,
-  toMoneyString,
   toRateString,
 } from "../src/shared/utils/decimal.js";
 
@@ -22,11 +21,9 @@ vi.mock("../src/database/db.js", () => ({
 
 // 2. Mock del servicio de tasas de cambio del Sprint 1
 vi.mock("../src/modules/exchange-rates/exchange-rates.service.js", () => ({
-  getExchangeRates: vi.fn().mockResolvedValue({
-    rates: {
-      USD: { ARS: "1500.00", EUR: "0.92" },
-      EUR: { ARS: "1600.00", USD: "1.0869565217" },
-    },
+  resolveExchangeRate: vi.fn(async (from: string, to: string) => {
+    const rates: Record<string, string> = { "USD:ARS": "1500.00", "EUR:ARS": "1600.00", "USD:EUR": "0.92" };
+    return { rate: rates[`${from}:${to}`] };
   }),
 }));
 
@@ -36,7 +33,9 @@ import { transactionsService } from "../src/modules/transactions/transactions.se
 
 describe("Sprint 2 — Precisión Decimal, Transacciones Atómicas y Chat Fallback", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    mockQuery.mockReset();
+    mockConnect.mockReset();
+    mockRelease.mockClear();
     mockConnect.mockResolvedValue({
       query: mockQuery,
       release: mockRelease,
@@ -67,17 +66,19 @@ describe("Sprint 2 — Precisión Decimal, Transacciones Atómicas y Chat Fallba
     it("ejecuta compra de USD (201), bloquea en orden alfabético y retorna campos exactos", async () => {
       mockQuery
         .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // advisory lock
         .mockResolvedValueOnce({ rows: [] }) // idempotency_keys -> no existe
+        .mockResolvedValueOnce({ rows: [{ id: "wallet-1" }] })
         .mockResolvedValueOnce({
           // wallet_balances FOR UPDATE
           rows: [
-            { currency: "ARS", balance: "200000.00" },
-            { currency: "USD", balance: "10.00" },
+            { currency: "ARS", amount: "200000.00" },
+            { currency: "USD", amount: "10.00" },
           ],
         })
-        .mockResolvedValueOnce({}) // UPDATE ARS
+        .mockResolvedValueOnce({ rows: [{ amount: "50000.00" }] }) // UPDATE ARS
         .mockResolvedValueOnce({}) // UPDATE USD
-        .mockResolvedValueOnce({ rows: [{ id: "tx-uuid-123" }] }) // INSERT transactions
+        .mockResolvedValueOnce({ rows: [{ id: "tx-uuid-123", created_at: new Date("2026-11-25T10:00:00Z") }] }) // INSERT transactions
         .mockResolvedValueOnce({}) // INSERT idempotency_keys
         .mockResolvedValueOnce({}); // COMMIT
 
@@ -97,11 +98,11 @@ describe("Sprint 2 — Precisión Decimal, Transacciones Atómicas y Chat Fallba
         amountDebited: "150000.00",
         amountCredited: "100.00",
         exchangeRate: "0.0006666667",
-        status: "completed",
+        createdAt: "2026-11-25T10:00:00.000Z",
       });
 
       // Verifica que el bloqueo FOR UPDATE recibió las monedas ordenadas alfabéticamente
-      const lockCall = mockQuery.mock.calls[2];
+      const lockCall = mockQuery.mock.calls[4];
       expect(lockCall[1][1]).toEqual(["ARS", "USD"]);
       expect(mockRelease).toHaveBeenCalledTimes(1);
     });
@@ -109,13 +110,16 @@ describe("Sprint 2 — Precisión Decimal, Transacciones Atómicas y Chat Fallba
     it("rechaza con 422 INSUFFICIENT_FUNDS y ejecuta ROLLBACK cuando no alcanza el saldo", async () => {
       mockQuery
         .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // advisory lock
         .mockResolvedValueOnce({ rows: [] }) // idempotency_keys
+        .mockResolvedValueOnce({ rows: [{ id: "wallet-1" }] })
         .mockResolvedValueOnce({
           rows: [
-            { currency: "ARS", balance: "50000.00" }, // Insuficiente para 150,000.00
-            { currency: "USD", balance: "0.00" },
+            { currency: "ARS", amount: "50000.00" }, // Insuficiente para 150,000.00
+            { currency: "USD", amount: "0.00" },
           ],
         })
+        .mockResolvedValueOnce({ rows: [] }) // UPDATE sin fondos suficientes
         .mockResolvedValueOnce({}); // ROLLBACK
 
       await expect(
@@ -140,7 +144,7 @@ describe("Sprint 2 — Precisión Decimal, Transacciones Atómicas y Chat Fallba
         .update(
           JSON.stringify({
             endpoint: "POST /api/transactions/sell",
-            payload: { currency: "EUR", amount: "50.00" },
+            payload: { amount: "50.00", currency: "EUR" },
           })
         )
         .digest("hex");
@@ -153,17 +157,19 @@ describe("Sprint 2 — Precisión Decimal, Transacciones Atómicas y Chat Fallba
         amountDebited: "50.00",
         amountCredited: "80000.00",
         exchangeRate: "1600.00",
-        status: "completed" as const,
+        createdAt: "2026-11-25T10:00:00.000Z",
       };
 
-      // Caso A: Reintento con exactamente el mismo payload -> devuelve 201 cacheado
+      // Caso A: Reintento con exactamente el mismo payload -> devuelve 200 cacheado
       mockQuery
         .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // advisory lock
         .mockResolvedValueOnce({
           rows: [
             {
+              endpoint: "POST /api/transactions/sell",
               request_hash: samePayloadHash,
-              response_status: 201,
+              response_status: 200,
               response_body: cachedResponse,
             },
           ],
@@ -176,17 +182,20 @@ describe("Sprint 2 — Precisión Decimal, Transacciones Atómicas y Chat Fallba
         { currency: "EUR", amount: "50.00" }
       );
 
+      expect(retryResult.statusCode).toBe(200);
       expect(retryResult.isCached).toBe(true);
       expect(retryResult.body.transactionId).toBe("tx-cached-999");
 
       // Caso B: Misma clave pero distinto monto -> lanza 409 IDEMPOTENCY_CONFLICT
       mockQuery
         .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // advisory lock
         .mockResolvedValueOnce({
           rows: [
             {
+              endpoint: "POST /api/transactions/sell",
               request_hash: samePayloadHash,
-              response_status: 201,
+              response_status: 200,
               response_body: cachedResponse,
             },
           ],
@@ -205,26 +214,30 @@ describe("Sprint 2 — Precisión Decimal, Transacciones Atómicas y Chat Fallba
       });
     });
 
-    it("impide doble gasto bajo peticiones concurrentes con Promise.all", async () => {
+    it("rechaza uno de dos débitos concurrentes cuando el UPDATE simulado agota el saldo", async () => {
       let currentUsdBalance = "100.00";
 
-      // Simula serialización por bloqueo FOR UPDATE en PostgreSQL
+      // El mock reproduce la condición de saldo suficiente del UPDATE.
       mockConnect.mockImplementation(async () => {
         const clientQuery = vi.fn(async (sql: string, params?: unknown[]) => {
           if (sql.includes("FROM idempotency_keys")) return { rows: [] };
+          if (sql.includes("SELECT id FROM wallets")) return { rows: [{ id: "wallet-1" }] };
           if (sql.includes("FROM wallet_balances")) {
             return {
               rows: [
-                { currency: "EUR", balance: "0.00" },
-                { currency: "USD", balance: currentUsdBalance },
+                { currency: "EUR", amount: "0.00" },
+                { currency: "USD", amount: currentUsdBalance },
               ],
             };
           }
           if (sql.startsWith("UPDATE wallet_balances") && params?.[2] === "USD") {
-            currentUsdBalance = toMoneyString(params[0] as string);
+            const debit = params[0] as string;
+            if (!hasEnoughFunds(currentUsdBalance, debit)) return { rows: [] };
+            currentUsdBalance = subtractMoney(currentUsdBalance, debit);
+            return { rows: [{ amount: currentUsdBalance }] };
           }
           if (sql.includes("INSERT INTO transactions")) {
-            return { rows: [{ id: "tx-concurrent" }] };
+            return { rows: [{ id: "tx-concurrent", created_at: new Date("2026-11-25T10:00:00Z") }] };
           }
           return { rows: [] };
         });

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockConnect } = vi.hoisted(() => ({
@@ -36,7 +37,7 @@ describe("transaction repository idempotency and locking", () => {
     mockConnect.mockResolvedValue({ query, release });
   });
 
-  it("replays the matching request even when JSONB object key order differs", async () => {
+  it("replays the matching request even when payload properties arrive in a different order", async () => {
     const body = {
       transactionId: "tx-1",
       type: "convert" as const,
@@ -52,16 +53,13 @@ describe("transaction repository idempotency and locking", () => {
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({
         rows: [{
-          id: "tx-1",
-          type: "convert",
           endpoint: input.endpoint,
-          raw_payload: { amount: "10.00", toCurrency: "EUR", fromCurrency: "USD" },
-          from_currency: "USD",
-          to_currency: "EUR",
-          amount_debited: "10.00",
-          amount_credited: "9.20",
-          exchange_rate: "0.92",
-          created_at: new Date(body.createdAt),
+          request_hash: createHash("sha256").update(JSON.stringify({
+            endpoint: input.endpoint,
+            payload: { amount: "10.00", fromCurrency: "USD", toCurrency: "EUR" },
+          })).digest("hex"),
+          response_status: 200,
+          response_body: body,
         }],
       })
       .mockResolvedValueOnce({});
@@ -79,9 +77,8 @@ describe("transaction repository idempotency and locking", () => {
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({
         rows: [{
-          id: "tx-1",
           endpoint: input.endpoint,
-          raw_payload: { ...input.rawPayload, amount: "11.00" },
+          request_hash: "different-request-hash",
         }],
       })
       .mockResolvedValueOnce({});
@@ -118,6 +115,10 @@ describe("transaction repository idempotency and locking", () => {
     expect(lockCall[0]).toContain("FOR UPDATE");
     expect(lockCall[1][1]).toEqual(["EUR", "USD"]);
     expect(result.statusCode).toBe(201);
+    expect(query).toHaveBeenNthCalledWith(9, expect.stringContaining("INSERT INTO idempotency_keys"), [
+      input.userId, input.idempotencyKey, input.endpoint, expect.any(String), 200, JSON.stringify(result.body),
+    ]);
+    expect(query).toHaveBeenLastCalledWith("COMMIT");
     expect(release).toHaveBeenCalledOnce();
   });
 });
