@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { env } from './config/env.js';
 import { requireAuth } from './middlewares/auth.middleware.js';
 import { errorMiddleware } from './middlewares/error.middleware.js';
+import { createRateLimit } from './middlewares/rate-limit.middleware.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { chatRouter } from './modules/chat/chat.routes.js';
 import { exchangeRatesRouter } from './modules/exchange-rates/exchange-rates.routes.js';
@@ -16,6 +17,7 @@ export const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
 app.use(cors({ origin: env.corsOrigins }));
+app.use('/api', createRateLimit());
 app.use(express.json());
 
 app.get('/health', (_req, res) => {
