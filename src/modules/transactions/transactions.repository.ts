@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { pool } from "../../database/db.js";
 
 export type CurrencyCode = "ARS" | "USD" | "EUR";
+export type TransactionType = "buy" | "sell" | "convert" | "deposit" | "transfer";
 
 export interface TransactionResponsePayload {
   transactionId: string;
-  type: "buy" | "sell" | "convert";
+  type: TransactionType;
   fromCurrency: CurrencyCode;
   toCurrency: CurrencyCode;
   amountDebited: string;
@@ -20,18 +21,20 @@ export interface AtomicOperationResult {
   isCached: boolean;
 }
 
-interface ExecuteAtomicOperationInput {
+type ExecuteAtomicOperationInput = {
   userId: string;
   idempotencyKey: string;
   endpoint: string;
   rawPayload: unknown;
-  type: "buy" | "sell" | "convert";
   fromCurrency: CurrencyCode;
   toCurrency: CurrencyCode;
   amountDebited: string;
   amountCredited: string;
   exchangeRate: string;
-}
+} & (
+  | { type: "transfer"; recipientEmail: string }
+  | { type: Exclude<TransactionType, "transfer">; recipientEmail?: never }
+);
 
 export class TransactionDomainError extends Error {
   constructor(
@@ -117,29 +120,55 @@ export async function executeAtomicOperation(
 
     const walletId = wallet.rows[0].id;
 
-    const lockedCurrencies = [...new Set([input.fromCurrency, input.toCurrency])].sort();
-    const balances = await client.query<{ currency: CurrencyCode; amount: string }>(
-      `SELECT currency, amount::text AS amount
-       FROM wallet_balances
-       WHERE wallet_id = $1 AND currency = ANY($2::text[])
-       ORDER BY currency
-       FOR UPDATE`,
-      [walletId, lockedCurrencies],
-    );
-    const balance = balances.rows.find((row) => row.currency === input.fromCurrency);
-    if (!balance) {
-      throw new TransactionDomainError(422, "INSUFFICIENT_FUNDS", "Fondos insuficientes.");
+    let creditWalletId = walletId;
+    if (input.type === "transfer") {
+      const { rows: [recipient] } = await client.query<{ id: string }>(
+        `SELECT w.id FROM wallets AS w
+         JOIN users AS u ON u.id = w.user_id
+         WHERE lower(u.email) = $1`,
+        [input.recipientEmail],
+      );
+      if (!recipient) {
+        throw new TransactionDomainError(404, "RECIPIENT_NOT_FOUND", "No encontramos la billetera destinataria.");
+      }
+      if (recipient.id === walletId) {
+        throw new TransactionDomainError(400, "SELF_TRANSFER", "Elegí una cuenta distinta de la tuya.");
+      }
+
+      creditWalletId = recipient.id;
+      await client.query(
+        `SELECT wallet_id FROM wallet_balances
+         WHERE wallet_id = ANY($1::uuid[]) AND currency = $2
+         ORDER BY wallet_id, currency
+         FOR UPDATE`,
+        [[walletId, creditWalletId], input.fromCurrency],
+      );
+    } else if (input.type !== "deposit") {
+      const lockedCurrencies = [...new Set([input.fromCurrency, input.toCurrency])].sort();
+      const balances = await client.query<{ currency: CurrencyCode }>(
+        `SELECT currency, amount::text AS amount
+         FROM wallet_balances
+         WHERE wallet_id = $1 AND currency = ANY($2::text[])
+         ORDER BY currency
+         FOR UPDATE`,
+        [walletId, lockedCurrencies],
+      );
+      if (!balances.rows.some((row) => row.currency === input.fromCurrency)) {
+        throw new TransactionDomainError(422, "INSUFFICIENT_FUNDS", "Fondos insuficientes.");
+      }
     }
 
-    const debited = await client.query<{ amount: string }>(
-      `UPDATE wallet_balances
-       SET amount = amount - $1::numeric
-       WHERE wallet_id = $2 AND currency = $3 AND amount >= $1::numeric
-       RETURNING amount::text AS amount`,
-      [input.amountDebited, walletId, input.fromCurrency],
-    );
-    if (!debited.rows[0]) {
-      throw new TransactionDomainError(422, "INSUFFICIENT_FUNDS", "Fondos insuficientes.");
+    if (input.type !== "deposit") {
+      const debited = await client.query<{ amount: string }>(
+        `UPDATE wallet_balances
+         SET amount = amount - $1::numeric
+         WHERE wallet_id = $2 AND currency = $3 AND amount >= $1::numeric
+         RETURNING amount::text AS amount`,
+        [input.amountDebited, walletId, input.fromCurrency],
+      );
+      if (!debited.rows[0]) {
+        throw new TransactionDomainError(422, "INSUFFICIENT_FUNDS", "Fondos insuficientes.");
+      }
     }
 
     await client.query(
@@ -147,10 +176,10 @@ export async function executeAtomicOperation(
        VALUES ($1, $2, $3::numeric)
        ON CONFLICT (wallet_id, currency)
        DO UPDATE SET amount = wallet_balances.amount + EXCLUDED.amount`,
-      [walletId, input.toCurrency, input.amountCredited],
+      [creditWalletId, input.toCurrency, input.amountCredited],
     );
 
-    const transaction = await client.query<{
+    const insertMovement = (movementWalletId: string, debit: string, credit: string) => client.query<{
       id: string;
       created_at: Date;
     }>(
@@ -161,17 +190,24 @@ export async function executeAtomicOperation(
        VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric)
        RETURNING id, created_at`,
       [
-        walletId,
+        movementWalletId,
         input.type,
         input.fromCurrency,
         input.toCurrency,
-        input.amountDebited,
-        input.amountCredited,
+        debit,
+        credit,
         input.exchangeRate,
       ],
     );
 
-    const row = transaction.rows[0];
+    const { rows: [row] } = await insertMovement(
+      walletId,
+      input.amountDebited,
+      input.type === "transfer" ? "0.00" : input.amountCredited,
+    );
+    if (input.type === "transfer") {
+      await insertMovement(creditWalletId, "0.00", input.amountCredited);
+    }
     if (!row) {
       throw new Error("El registro no devolvió la transacción creada");
     }
@@ -207,7 +243,7 @@ export async function executeAtomicOperation(
 
 export interface TransactionHistoryItem {
   id: string;
-  type: "buy" | "sell" | "convert";
+  type: TransactionType;
   fromCurrency: CurrencyCode;
   toCurrency: CurrencyCode;
   amountDebited: string;
@@ -239,7 +275,7 @@ export async function findUserTransactionsPaginated(
     ),
     pool.query<{
       id: string;
-      type: "buy" | "sell" | "convert";
+      type: TransactionType;
       from_currency: CurrencyCode;
       to_currency: CurrencyCode;
       amount_debited: string;

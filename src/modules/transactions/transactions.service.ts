@@ -16,6 +16,8 @@ import {
 import type {
   BuyTransactionInput,
   ConvertTransactionInput,
+  DepositTransactionInput,
+  TransferTransactionInput,
   SellTransactionInput,
 } from "./transactions.schema.js";
 
@@ -127,6 +129,38 @@ export class TransactionsService {
       this.triggerReceiptNotification(userId, result.body);
     }
     return result;
+  }
+
+  async depositCurrency(userId: string, idempotencyKey: string, input: DepositTransactionInput) {
+    return executeAtomicOperation({
+      userId,
+      idempotencyKey,
+      endpoint: "POST /api/transactions/deposit",
+      rawPayload: input,
+      type: "deposit",
+      fromCurrency: input.currency,
+      toCurrency: input.currency,
+      amountDebited: "0.00",
+      amountCredited: toMoneyString(input.amount),
+      exchangeRate: "1",
+    });
+  }
+
+  async transferCurrency(userId: string, idempotencyKey: string, input: TransferTransactionInput) {
+    const amount = toMoneyString(input.amount);
+    return executeAtomicOperation({
+      userId,
+      idempotencyKey,
+      endpoint: "POST /api/transactions/transfer",
+      rawPayload: input,
+      type: "transfer",
+      recipientEmail: input.recipientEmail,
+      fromCurrency: input.currency,
+      toCurrency: input.currency,
+      amountDebited: amount,
+      amountCredited: amount,
+      exchangeRate: "1",
+    });
   }
 
   async getTransactionsHistory(

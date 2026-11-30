@@ -47,7 +47,7 @@ function post(path: string, body: unknown): Promise<Response> {
 }
 
 describe('Autenticación y aislamiento de billeteras', () => {
-  it('registra una cuenta y crea su billetera con los saldos ficticios', async () => {
+  it('registra una cuenta y crea su billetera con los tres saldos en cero', async () => {
     const createdAt = new Date('2026-11-25T12:00:00Z');
     const transactionQuery = vi.fn()
       .mockResolvedValueOnce({})
@@ -65,8 +65,8 @@ describe('Autenticación y aislamiento de billeteras', () => {
     expect(transactionQuery).toHaveBeenNthCalledWith(2, expect.stringContaining('password_hash'), [
       ana.name, ana.email, expect.stringMatching(/^scrypt\$/),
     ]);
-    expect(transactionQuery).toHaveBeenNthCalledWith(4, expect.stringContaining('INSERT INTO wallet_balances'), [
-      'wallet-id', ['USD', 'EUR', 'ARS'], ['100.00', '100.00', '1000000.00'],
+    expect(transactionQuery).toHaveBeenNthCalledWith(4, expect.stringContaining('SELECT $1, currency, 0.00'), [
+      'wallet-id', ['USD', 'EUR', 'ARS'],
     ]);
     expect(transactionQuery).toHaveBeenNthCalledWith(5, 'COMMIT');
   });

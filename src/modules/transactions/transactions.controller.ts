@@ -4,6 +4,8 @@ import { TransactionDomainError } from "./transactions.repository.js";
 import {
   buyTransactionSchema,
   convertTransactionSchema,
+  depositTransactionSchema,
+  transferTransactionSchema,
   idempotencyHeaderSchema,
   listTransactionsQuerySchema,
   sellTransactionSchema,
@@ -105,6 +107,28 @@ export async function postConvertTransaction(req: Request, res: Response): Promi
       body
     );
 
+    return res.status(result.statusCode).json(result.body);
+  } catch (error) {
+    return handleControllerError(res, error);
+  }
+}
+
+export async function postDepositTransaction(req: Request, res: Response): Promise<Response> {
+  try {
+    const headers = idempotencyHeaderSchema.parse(req.headers);
+    const body = depositTransactionSchema.parse(req.body);
+    const result = await transactionsService.depositCurrency(res.locals.userId, headers["idempotency-key"], body);
+    return res.status(result.statusCode).json(result.body);
+  } catch (error) {
+    return handleControllerError(res, error);
+  }
+}
+
+export async function postTransferTransaction(req: Request, res: Response): Promise<Response> {
+  try {
+    const headers = idempotencyHeaderSchema.parse(req.headers);
+    const body = transferTransactionSchema.parse(req.body);
+    const result = await transactionsService.transferCurrency(res.locals.userId, headers["idempotency-key"], body);
     return res.status(result.statusCode).json(result.body);
   } catch (error) {
     return handleControllerError(res, error);
