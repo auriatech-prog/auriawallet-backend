@@ -1,12 +1,6 @@
-import { SUPPORTED_CURRENCIES, type SupportedCurrency } from '../../config/currencies.js';
+import { SUPPORTED_CURRENCIES } from '../../config/currencies.js';
 import { pool } from '../../config/database.js';
 import { AppError } from '../../shared/errors/app-error.js';
-
-const INITIAL_DEMO_BALANCES = {
-  USD: '100.00',
-  EUR: '100.00',
-  ARS: '1000000.00',
-} satisfies Record<SupportedCurrency, string>;
 
 type NewUser = { name: string; email: string } & (
   { passwordHash: string } | { googleSub: string }
@@ -55,13 +49,9 @@ export async function createUserWithWallet(input: NewUser): Promise<PublicUser> 
 
     await client.query(
       `INSERT INTO wallet_balances (wallet_id, currency, amount)
-       SELECT $1, currency, amount
-       FROM unnest($2::text[], $3::numeric[]) AS balances(currency, amount)`,
-      [
-        wallet.id,
-        SUPPORTED_CURRENCIES,
-        SUPPORTED_CURRENCIES.map((currency) => INITIAL_DEMO_BALANCES[currency]),
-      ],
+       SELECT $1, currency, 0.00
+       FROM unnest($2::text[]) AS balances(currency)`,
+      [wallet.id, SUPPORTED_CURRENCIES],
     );
 
     await client.query('COMMIT');
