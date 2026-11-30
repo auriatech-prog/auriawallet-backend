@@ -56,6 +56,21 @@ export const convertTransactionSchema = z
     path: ["toCurrency"],
   });
 
+export const depositTransactionSchema = z.object({
+  currency: z.enum(["ARS", "USD", "EUR"]),
+  amount: moneyStringSchema.refine(
+    (value) => !/^0*\d{15,}(?:\.|$)/.test(value.replace(/^0+/, "")),
+    "El monto supera la capacidad del historial.",
+  ),
+});
+
+export const transferTransactionSchema = depositTransactionSchema.extend({
+  recipientEmail: z.string().trim().toLowerCase().email("El email destinatario no es válido."),
+});
+
+export type DepositTransactionInput = z.infer<typeof depositTransactionSchema>;
+export type TransferTransactionInput = z.infer<typeof transferTransactionSchema>;
+
 // Query params para GET /api/transactions
 export const listTransactionsQuerySchema = z.object({
   limit: z.coerce
