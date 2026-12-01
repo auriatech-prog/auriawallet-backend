@@ -153,6 +153,7 @@ export class TransactionsService {
       rawPayload: input,
       type: "transfer",
       recipientEmail: input.recipientEmail,
+      recipientAlias: input.recipientAlias,
       fromCurrency: input.currency,
       toCurrency: input.currency,
       amountDebited: amount,

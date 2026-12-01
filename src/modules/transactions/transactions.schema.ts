@@ -65,8 +65,13 @@ export const depositTransactionSchema = z.object({
 });
 
 export const transferTransactionSchema = depositTransactionSchema.extend({
-  recipientEmail: z.string().trim().toLowerCase().email("El email destinatario no es válido."),
-});
+  recipientEmail: z.string().trim().toLowerCase().email("El email destinatario no es válido.").optional(),
+  recipientAlias: z.string().trim().toLowerCase()
+    .regex(/^auria\.[0-9a-f]{32}$/, "El alias de Auria Wallet no es válido.").optional(),
+}).refine(
+  ({ recipientEmail, recipientAlias }) => Boolean(recipientEmail) !== Boolean(recipientAlias),
+  "Indicá exactamente un email o un alias destinatario.",
+);
 
 export type DepositTransactionInput = z.infer<typeof depositTransactionSchema>;
 export type TransferTransactionInput = z.infer<typeof transferTransactionSchema>;
