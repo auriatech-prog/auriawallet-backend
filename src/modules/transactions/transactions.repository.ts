@@ -209,6 +209,14 @@ export async function executeAtomicOperation(
     );
     if (input.type === "transfer") {
       await insertMovement(creditWalletId, "0.00", input.amountCredited);
+      await client.query(
+        `INSERT INTO notifications (user_id, title, message, category)
+         SELECT u.id, 'Recibiste una transferencia', $2, 'transaction'
+         FROM wallets AS w
+         JOIN users AS u ON u.id = w.user_id
+         WHERE w.id = $1 AND u.in_app_notifications_enabled`,
+        [creditWalletId, `Se acreditaron ${input.amountCredited} ${input.toCurrency} en tu billetera.`],
+      );
     }
     if (!row) {
       throw new Error("El registro no devolvió la transacción creada");
