@@ -93,7 +93,7 @@ export class ChatService {
              amount_debited::text AS amount_debited,
              amount_credited::text AS amount_credited,
              exchange_rate::text AS exchange_rate,
-             created_at
+             t.created_at
            FROM transactions AS t
            JOIN wallets AS w ON w.id = t.wallet_id
            WHERE w.user_id = $1
