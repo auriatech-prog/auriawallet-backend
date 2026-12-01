@@ -3,6 +3,7 @@ import {
   toMoneyString,
   toRateString,
 } from "../../shared/utils/decimal.js";
+import { transactionReceiptNotifier } from "../notifications/notifications.service.js";
 import { resolveExchangeRate } from "../exchange-rates/exchange-rates.service.js";
 import {
   executeAtomicOperation,
@@ -28,16 +29,8 @@ export interface ReceiptNotifier {
   }): Promise<void> | void;
 }
 
-const defaultNoopNotifier: ReceiptNotifier = {
-  sendTransactionReceipt({ userId, transaction }) {
-    console.info(
-      `[Notifications Hook] Comprobante pendiente para user=${userId}, tx=${transaction.transactionId}`
-    );
-  },
-};
-
 export class TransactionsService {
-  constructor(private readonly notifier: ReceiptNotifier = defaultNoopNotifier) {}
+  constructor(private readonly notifier: ReceiptNotifier = transactionReceiptNotifier) {}
 
   async buyCurrency(
     userId: string,
@@ -132,7 +125,7 @@ export class TransactionsService {
   }
 
   async depositCurrency(userId: string, idempotencyKey: string, input: DepositTransactionInput) {
-    return executeAtomicOperation({
+    const result = await executeAtomicOperation({
       userId,
       idempotencyKey,
       endpoint: "POST /api/transactions/deposit",
@@ -144,11 +137,16 @@ export class TransactionsService {
       amountCredited: toMoneyString(input.amount),
       exchangeRate: "1",
     });
+
+    if (!result.isCached) {
+      this.triggerReceiptNotification(userId, result.body);
+    }
+    return result;
   }
 
   async transferCurrency(userId: string, idempotencyKey: string, input: TransferTransactionInput) {
     const amount = toMoneyString(input.amount);
-    return executeAtomicOperation({
+    const result = await executeAtomicOperation({
       userId,
       idempotencyKey,
       endpoint: "POST /api/transactions/transfer",
@@ -161,6 +159,11 @@ export class TransactionsService {
       amountCredited: amount,
       exchangeRate: "1",
     });
+
+    if (!result.isCached) {
+      this.triggerReceiptNotification(userId, result.body);
+    }
+    return result;
   }
 
   async getTransactionsHistory(
@@ -214,7 +217,8 @@ export class TransactionsService {
     Promise.resolve()
       .then(() => this.notifier.sendTransactionReceipt({ userId, transaction }))
       .catch((err) => {
-        console.error("[Notifications Hook] Error asíncrono enviando comprobante:", err);
+        console.error("[Notifications] No se pudo procesar el comprobante", transaction.transactionId,
+          err instanceof Error ? err.name : "UnknownError");
       });
   }
 }

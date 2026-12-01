@@ -23,6 +23,7 @@
   },
   "homepage": "https://github.com/auriatech-prog/auriawallet-backend#readme",
   "dependencies": {
+    "@aws-sdk/client-ses": "^3.1181.0",
     "@google/genai": "^3.6.1",
     "cors": "^2.8.6",
     "decimal.js": "^10.6.0",
