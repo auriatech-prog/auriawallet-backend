@@ -1,9 +1,9 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { pool } from '../../config/database.js';
 import type { TransactionResponsePayload } from '../transactions/transactions.repository.js';
-import { createSesReceiptSender } from './ses.client.js';
+import { createReceiptFunctionSender, ReceiptFunctionError } from './receipt-function.client.js';
 
-type SendReceipt = ReturnType<typeof createSesReceiptSender>;
+type SendReceipt = ReturnType<typeof createReceiptFunctionSender>;
 const retryDelays = [1000, 2000, 4000];
 
 export function createReceiptNotifier(sendReceipt: SendReceipt, pause = wait) {
@@ -34,9 +34,10 @@ export function createReceiptNotifier(sendReceipt: SendReceipt, pause = wait) {
           break;
         } catch (error) {
           const delay = retryDelays[attempt];
-          if (delay === undefined) {
-            console.error('[Notifications] Se agotaron los intentos de envío', transaction.transactionId,
-              error instanceof Error ? error.name : 'UnknownError');
+          // Retry explicit throttling only. A timeout can occur after SES accepted the email.
+          if (delay === undefined || !(error instanceof ReceiptFunctionError) || error.status !== 429) {
+            console.error('[Notifications] No se confirmó el envío del comprobante', transaction.transactionId,
+              error instanceof ReceiptFunctionError ? error.status : error instanceof Error ? error.name : 'UnknownError');
             break;
           }
           await pause(delay);
@@ -57,9 +58,11 @@ let notifier: ReturnType<typeof createReceiptNotifier> | undefined;
 
 export const transactionReceiptNotifier = {
   async sendTransactionReceipt(params: Parameters<ReturnType<typeof createReceiptNotifier>['sendTransactionReceipt']>[0]) {
-    if (!process.env.AWS_REGION?.trim() || !process.env.SES_FROM_EMAIL?.trim()) return;
+    const url = process.env.RECEIPT_FUNCTION_URL?.trim();
+    const secret = process.env.RECEIPT_FUNCTION_SECRET?.trim();
+    if (!url || !secret) return;
 
-    notifier ??= createReceiptNotifier(createSesReceiptSender());
+    notifier ??= createReceiptNotifier(createReceiptFunctionSender(url, secret));
     await notifier.sendTransactionReceipt(params);
   },
 };
