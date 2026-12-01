@@ -13,6 +13,8 @@ import {
   executeAtomicOperation,
 } from "../src/modules/transactions/transactions.repository.js";
 
+import { transferTransactionSchema } from "../src/modules/transactions/transactions.schema.js";
+
 const input = {
   userId: "user-1",
   idempotencyKey: "11111111-1111-4111-8111-111111111111",
@@ -89,6 +91,41 @@ describe("transaction repository idempotency and locking", () => {
     });
     expect(query).toHaveBeenLastCalledWith("ROLLBACK");
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("looks up an internal alias and rejects transfers to the sender's own wallet", async () => {
+    const alias = "auria.1234567890abcdef1234567890abcdef";
+    const payload = { currency: "ARS", amount: "10.00", recipientAlias: alias.toUpperCase() };
+    expect(transferTransactionSchema.parse(payload).recipientAlias).toBe(alias);
+    expect(transferTransactionSchema.safeParse({
+      ...payload, recipientEmail: "destinatario@example.com",
+    }).success).toBe(false);
+    expect(transferTransactionSchema.safeParse({
+      currency: "ARS", amount: "10.00", recipientEmail: "destinatario@example.com",
+    }).success).toBe(true);
+
+    query
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: "wallet-1" }] })
+      .mockResolvedValueOnce({ rows: [{ id: "wallet-1" }] })
+      .mockResolvedValueOnce({});
+
+    await expect(executeAtomicOperation({
+      ...input,
+      endpoint: "POST /api/transactions/transfer",
+      rawPayload: payload,
+      type: "transfer",
+      recipientEmail: undefined,
+      recipientAlias: alias,
+      fromCurrency: "ARS",
+      toCurrency: "ARS",
+      amountCredited: "10.00",
+      exchangeRate: "1",
+    })).rejects.toMatchObject({ statusCode: 400, code: "SELF_TRANSFER" });
+    expect(query).toHaveBeenNthCalledWith(5, "SELECT id FROM wallets WHERE alias = $1", [alias]);
+    expect(query).toHaveBeenLastCalledWith("ROLLBACK");
   });
 
   it("locks both currency balances in alphabetical order before applying changes", async () => {

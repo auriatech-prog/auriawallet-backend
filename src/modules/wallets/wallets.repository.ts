@@ -18,3 +18,11 @@ export async function findBalancesByUserId(userId: string): Promise<WalletBalanc
 
   return rows;
 }
+
+export async function findAliasByUserId(userId: string): Promise<string | undefined> {
+  const { rows: [wallet] } = await pool.query<{ alias: string }>(
+    'SELECT alias FROM wallets WHERE user_id = $1',
+    [userId],
+  );
+  return wallet?.alias;
+}

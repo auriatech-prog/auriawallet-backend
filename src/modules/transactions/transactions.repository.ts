@@ -32,8 +32,8 @@ type ExecuteAtomicOperationInput = {
   amountCredited: string;
   exchangeRate: string;
 } & (
-  | { type: "transfer"; recipientEmail: string }
-  | { type: Exclude<TransactionType, "transfer">; recipientEmail?: never }
+  | { type: "transfer"; recipientEmail: string | undefined; recipientAlias: string | undefined }
+  | { type: Exclude<TransactionType, "transfer"> }
 );
 
 export class TransactionDomainError extends Error {
@@ -123,10 +123,12 @@ export async function executeAtomicOperation(
     let creditWalletId = walletId;
     if (input.type === "transfer") {
       const { rows: [recipient] } = await client.query<{ id: string }>(
-        `SELECT w.id FROM wallets AS w
-         JOIN users AS u ON u.id = w.user_id
-         WHERE lower(u.email) = $1`,
-        [input.recipientEmail],
+        input.recipientAlias
+          ? "SELECT id FROM wallets WHERE alias = $1"
+          : `SELECT w.id FROM wallets AS w
+             JOIN users AS u ON u.id = w.user_id
+             WHERE lower(u.email) = $1`,
+        [input.recipientAlias ?? input.recipientEmail],
       );
       if (!recipient) {
         throw new TransactionDomainError(404, "RECIPIENT_NOT_FOUND", "No encontramos la billetera destinataria.");
