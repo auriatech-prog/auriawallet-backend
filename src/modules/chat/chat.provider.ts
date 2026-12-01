@@ -72,7 +72,7 @@ function buildDeterministicFallback(
     return `Tienes ${count} movimiento(s) reciente(s). El último fue una operación de tipo "${last.type}" (${last.amountDebited} ${last.fromCurrency} → ${last.amountCredited} ${last.toCurrency}). Revisa el listado completo en la sección Actividad.`;
   }
 
-  return `Soy el asistente de Auria Wallet (modo de respaldo activo). Actualmente tus saldos son: ${balancesSummary}. Puedo ayudarte con dudas sobre tus saldos, movimientos recientes o cómo comprar, vender y convertir entre ARS, USD y EUR.`;
+  return `Por ahora puedo ayudarte a consultar tus saldos y movimientos recientes o explicarte cómo comprar, vender y convertir monedas en Auria Wallet. Tus saldos actuales son: ${balancesSummary}.`;
 }
 
 export async function generateChatReply(
@@ -108,7 +108,7 @@ export async function generateChatReply(
     );
 
     const generationPromise = ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.8-flash",
       contents: prompt,
       config: {
         systemInstruction: DEFENSIVE_SYSTEM_INSTRUCTION,
