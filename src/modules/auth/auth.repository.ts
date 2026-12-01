@@ -144,3 +144,23 @@ export async function findOrCreateGoogleUser(identity: {
     throw error;
   }
 }
+
+export async function findPasswordHashByUserId(userId: string): Promise<string | null | undefined> {
+  const { rows: [user] } = await pool.query<{ passwordHash: string | null }>(
+    'SELECT password_hash AS "passwordHash" FROM users WHERE id = $1',
+    [userId],
+  );
+  return user?.passwordHash;
+}
+
+export async function updatePasswordHash(
+  userId: string,
+  currentHash: string,
+  newHash: string,
+): Promise<boolean> {
+  const result = await pool.query(
+    'UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2',
+    [userId, currentHash, newHash],
+  );
+  return result.rowCount === 1;
+}
