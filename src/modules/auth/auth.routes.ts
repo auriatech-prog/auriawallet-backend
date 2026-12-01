@@ -1,8 +1,15 @@
 import { Router, type Response } from 'express';
 import { requireAuth, type AuthLocals } from '../../middlewares/auth.middleware.js';
 import { AppError } from '../../shared/errors/app-error.js';
-import { createUserWithWallet, findOrCreateGoogleUser, findUserByEmail, findUserProfileById } from './auth.repository.js';
-import { validateLoginInput, validateRegisterInput } from './auth.schema.js';
+import {
+  createUserWithWallet,
+  findOrCreateGoogleUser,
+  findPasswordHashByUserId,
+  findUserByEmail,
+  findUserProfileById,
+  updatePasswordHash,
+} from './auth.repository.js';
+import { validateChangePasswordInput, validateLoginInput, validateRegisterInput } from './auth.schema.js';
 import {
   createGoogleLogin,
   getGoogleConfig,
@@ -34,6 +41,31 @@ authRouter.post('/login', async (req, res) => {
   }
 
   res.status(200).json(await createSession(user));
+});
+
+authRouter.patch('/change-password', requireAuth, async (req, res: Response<unknown, AuthLocals>) => {
+  const { currentPassword, newPassword } = validateChangePasswordInput(req.body);
+  const userId = res.locals.userId;
+  const currentHash = await findPasswordHashByUserId(userId);
+
+  if (currentHash === undefined) {
+    throw new AppError(404, 'USER_NOT_FOUND', 'Usuario no encontrado');
+  }
+
+  if (currentHash === null) {
+    throw new AppError(403, 'PASSWORD_MANAGED_BY_GOOGLE', 'Tu contraseña se gestiona desde tu cuenta de Google.');
+  }
+
+  if (!await verifyPassword(currentPassword, currentHash)) {
+    throw new AppError(400, 'INVALID_CURRENT_PASSWORD', 'La contraseña actual no es correcta.');
+  }
+
+  const updated = await updatePasswordHash(userId, currentHash, await hashPassword(newPassword));
+  if (!updated) {
+    throw new AppError(409, 'PASSWORD_CHANGED', 'La contraseña cambió. Volvé a intentarlo con la contraseña actual.');
+  }
+
+  res.sendStatus(204);
 });
 
 authRouter.get('/me', requireAuth, async (_req, res: Response<unknown, AuthLocals>) => {
