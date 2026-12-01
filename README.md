@@ -21,8 +21,9 @@
 - [Arquitectura de Carpetas](#-arquitectura-de-carpetas)
 - [Catálogo de Endpoints de la API](#-catálogo-de-endpoints-de-la-api)
   - [Endpoints del Sprint 1 (Activos)](#endpoints-del-sprint-1-activos)
-  - [Endpoints del Sprint 2 (Hoja de Ruta)](#endpoints-del-sprint-2-hoja-de-ruta)
+  - [Endpoints del Sprint 2](#endpoints-del-sprint-2)
 - [Instalación y Configuración Local](#-instalación-y-configuración-local)
+- [Comprobantes por correo](#comprobantes-por-correo)
 - [Scripts Disponibles](#-scripts-disponibles)
 - [Estrategia de Trabajo y Git](#-estrategia-de-trabajo-y-git)
 - [Equipo de Desarrollo Backend](#-equipo-de-desarrollo-backend)
@@ -80,7 +81,7 @@ Todo cliente o módulo frontend debe cumplir las siguientes convenciones arquite
    El backend identifica al usuario **únicamente a través del token**. El cliente nunca debe enviar un `userId` en el cuerpo ni en la URL para operar sobre billeteras.
 
 2. **Montos Monetarios como Cadenas Decimales:**  
-   Para evitar los errores clásicos de aproximación en números de coma flotante IEEE 754, todas las cantidades monetarias y tasas de cambio se reciben y devuelven como **strings numéricos** (por ejemplo: `"100.50"`, `"0.920000"`). En PostgreSQL se persisten como `NUMERIC(18, 2)`.
+   Para evitar los errores clásicos de aproximación en números de coma flotante IEEE 754, todas las cantidades monetarias y tasas de cambio se reciben y devuelven como **strings numéricos** (por ejemplo: `"100.50"`, `"0.920000"`). En PostgreSQL, los saldos usan `NUMERIC(18,2)`, los montos del historial usan `NUMERIC(18,4)` y las tasas del historial usan `NUMERIC(18,10)`.
 
 3. **Formato Uniforme de Respuestas de Error:**  
    Todos los errores devuelven un formato consistente con código de dominio identificable:
@@ -101,7 +102,7 @@ Todo cliente o módulo frontend debe cumplir las siguientes convenciones arquite
    - `404 Not Found`: Recurso no encontrado.
    - `409 Conflict`: Conflicto de estado (ej. email ya registrado).
    - `422 Unprocessable Entity`: Regla de negocio no satisfecha (ej. fondos insuficientes).
-   - `429 Too Many Requests`: Límite de tasa de solicitudes excedido.
+   - `429 Too Many Requests`: Se superaron las 120 solicitudes por IP en una ventana de 60 segundos en `/api`. Consultá `Retry-After` para saber cuántos segundos esperar.
    - `500 Internal Server Error`: Error no controlado en el servidor.
    - `503 Service Unavailable`: Proveedor externo de cotizaciones no disponible.
 
@@ -121,7 +122,7 @@ auriawallet-backend/
 │   │
 │   ├── database/
 │   │   └── migrations/             # Scripts SQL de estructura DDL
-│   │       └── 001_create_users_and_wallets.sql
+│   │       └── 001–005             # Usuarios, billeteras, Google OAuth y transacciones
 │   │
 │   ├── middlewares/                # Middlewares reutilizables de Express
 │   │   ├── auth.middleware.ts      # Validación de Bearer JWT y extracción de userId
@@ -147,7 +148,8 @@ auriawallet-backend/
 │   │   │   ├── exchange-rates.schema.ts     # Validación de query params (from, to)
 │   │   │   └── exchange-rates.service.ts    # Lógica de orquestación y resolución de tasa
 │   │   │
-│   │   ├── transactions/           # (Sprint 2) Compra, venta, conversión e historial
+│   │   ├── transactions/           # Compra, venta, conversión, depósitos, transferencias e historial
+│   │   ├── notifications/          # Comprobantes de operaciones por Amazon SES
 │   │   └── chat/                   # (Sprint 2) Asistente financiero inteligente (Gemini)
 │   │
 │   ├── shared/                     # Contratos y utilidades transversales
@@ -287,17 +289,54 @@ auriawallet-backend/
 
 ---
 
-### Endpoints del Sprint 2 (Hoja de Ruta)
+### Endpoints del Sprint 2
 
-Los siguientes 5 endpoints completan el catálogo oficial de 11 endpoints en la siguiente iteración:
+Todos estos endpoints requieren `Authorization: Bearer <JWT>`. Las cinco operaciones que modifican saldos también requieren `Idempotency-Key` con un UUID válido. Generá una clave por operación y reutilizala al reintentar la misma solicitud. Si el mismo usuario reutiliza la clave con otro cuerpo o endpoint, la API devuelve `409`.
 
-| N.º | Método | Endpoint | Cabecera Clave | Descripción |
-| :---: | :--- | :--- | :--- | :--- |
-| **7** | `POST` | `/api/transactions/buy` | `Idempotency-Key: <UUID>` | Compra de divisa extranjera (USD/EUR) debitando saldo en ARS. |
-| **8** | `POST` | `/api/transactions/sell` | `Idempotency-Key: <UUID>` | Venta de divisa extranjera (USD/EUR) acreditando saldo en ARS. |
-| **9** | `POST` | `/api/transactions/convert` | `Idempotency-Key: <UUID>` | Conversión directa entre divisas (ej. USD a EUR) con recálculo atómico. |
-| **10** | `GET` | `/api/transactions` | `Authorization: Bearer` | Historial paginado de movimientos (`limit`, `offset`) ordenado por fecha. |
-| **11** | `POST` | `/api/chat` | `Authorization: Bearer` | Asistente financiero inteligente potenciado por Google Gemini con fallback de degradación. |
+| Método | Endpoint | Descripción |
+| :--- | :--- | :--- |
+| `POST` | `/api/transactions/buy` | Compra USD o EUR debitando ARS. |
+| `POST` | `/api/transactions/sell` | Vende USD o EUR acreditando ARS. |
+| `POST` | `/api/transactions/convert` | Convierte entre dos monedas distintas. |
+| `POST` | `/api/transactions/deposit` | Simula un depósito y acredita saldo en ARS, USD o EUR. |
+| `POST` | `/api/transactions/transfer` | Envía ARS, USD o EUR a otra cuenta de Auria Wallet identificada por correo. |
+| `GET` | `/api/transactions` | Devuelve el historial de la billetera autenticada. `limit` admite de 1 a 100 (20 por defecto), y `offset` comienza en 0. |
+| `POST` | `/api/chat` | Asistente financiero con Google Gemini y respuesta alternativa cuando el proveedor no está disponible. |
+
+#### Probar un depósito y una transferencia en ARS
+
+Iniciá sesión con una cuenta de prueba y guardá su `accessToken` en la variable de shell `TOKEN`. Para la transferencia usá el correo de otra cuenta registrada. Enviá `amount` como texto decimal positivo con hasta dos decimales.
+
+```bash
+API_URL=http://localhost:3000
+DEPOSIT_KEY="$(uuidgen)"
+TRANSFER_KEY="$(uuidgen)"
+
+curl -i "$API_URL/api/transactions/deposit" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $DEPOSIT_KEY" \
+  -d '{"currency":"ARS","amount":"100.00"}'
+
+curl -i "$API_URL/api/transactions/transfer" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $TRANSFER_KEY" \
+  -d '{"currency":"ARS","amount":"25.00","recipientEmail":"destinatario@example.com"}'
+
+curl -i "$API_URL/api/wallet/balances" -H "Authorization: Bearer $TOKEN"
+curl -i "$API_URL/api/transactions?limit=5&offset=0" -H "Authorization: Bearer $TOKEN"
+```
+
+Si la cuenta emisora empezaba en cero, el depósito y la transferencia dejan 75 ARS en esa billetera y acreditan 25 ARS en la del destinatario. Repetí solo el `curl` del depósito con la misma clave para comprobar que devuelve el resultado anterior sin volver a acreditar saldo.
+
+## Comprobantes por correo
+
+Después de confirmar una compra, venta, conversión, depósito o transferencia en PostgreSQL, el backend intenta enviar un comprobante al correo de quien hizo la operación. El envío ocurre en segundo plano. Un reintento HTTP con la misma clave de idempotencia no genera otro correo.
+
+Para habilitar el envío, configurá `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `SES_FROM_EMAIL`. En local van en `.env` y en Railway van en **Variables** del servicio del backend. El remitente debe estar verificado en la región configurada. Si Amazon SES está en sandbox, cada destinatario de prueba también debe estar verificado en esa región. Usá las mismas credenciales del backend para todos los envíos.
+
+El estado se guarda en `transactions.email_status`. Empieza en `pending`, pasa a `sent` cuando SES acepta el envío y a `failed` si se agotan los intentos. El estado `sent` confirma la aceptación por SES. Para probar la entrega, revisá la bandeja del destinatario después de una operación nueva.
 
 ---
 
@@ -348,14 +387,18 @@ EXCHANGE_RATE_CACHE_TTL_MS=300000
 ```
 
 ### 5. Aplicar Migraciones en PostgreSQL
-Crea la base de datos si aún no existe y ejecuta el script DDL inicial:
-```bash
-# Crear base de datos
-createdb -U postgres auriawallet
+En una base local nueva, ejecutá las migraciones en orden. Usá la misma cadena de conexión que configuraste en `.env`.
 
-# Ejecutar migración de usuarios, billeteras y saldos
-psql -U postgres -d auriawallet -f src/database/migrations/001_create_users_and_wallets.sql
+```bash
+createdb -U postgres auriawallet
+export DATABASE_URL='postgres://postgres:password@localhost:5432/auriawallet'
+
+for migration in src/database/migrations/*.sql; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f "$migration" || break
+done
 ```
+
+Si la base ya existe, aplicá únicamente las migraciones pendientes. La `004` crea el historial de transacciones y las claves de idempotencia. La `005` habilita los tipos de movimiento `deposit` y `transfer`.
 
 ### 6. Iniciar el Servidor en Desarrollo
 ```bash
