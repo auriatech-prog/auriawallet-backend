@@ -122,7 +122,7 @@ auriawallet-backend/
 │   │
 │   ├── database/
 │   │   └── migrations/             # Scripts SQL de estructura DDL
-│   │       └── 001–005             # Usuarios, billeteras, Google OAuth y transacciones
+│   │       └── 001–007             # Usuarios, billeteras, Google OAuth, transacciones, alias y notificaciones
 │   │
 │   ├── middlewares/                # Middlewares reutilizables de Express
 │   │   ├── auth.middleware.ts      # Validación de Bearer JWT y extracción de userId
@@ -149,7 +149,7 @@ auriawallet-backend/
 │   │   │   └── exchange-rates.service.ts    # Lógica de orquestación y resolución de tasa
 │   │   │
 │   │   ├── transactions/           # Compra, venta, conversión, depósitos, transferencias e historial
-│   │   ├── notifications/          # Comprobantes de operaciones por Amazon SES
+│   │   ├── notifications/          # Campanita y comprobantes de operaciones vía Vercel
 │   │   └── chat/                   # (Sprint 2) Asistente financiero inteligente (Gemini)
 │   │
 │   ├── shared/                     # Contratos y utilidades transversales
@@ -332,11 +332,18 @@ Si la cuenta emisora empezaba en cero, el depósito y la transferencia dejan 75 
 
 ## Comprobantes por correo
 
-Después de confirmar una compra, venta, conversión, depósito o transferencia en PostgreSQL, el backend intenta enviar un comprobante al correo de quien hizo la operación. El envío ocurre en segundo plano. Un reintento HTTP con la misma clave de idempotencia no genera otro correo.
+Después de confirmar una compra, venta, conversión, depósito o transferencia en PostgreSQL, el backend prepara un comprobante para quien hizo la operación. En segundo plano, Railway llama a la función de Vercel, que envía el correo mediante el SDK de Amazon SES. Repetir la misma operación con la misma clave de idempotencia no dispara otro envío.
 
-Para habilitar el envío, configurá `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `SES_FROM_EMAIL`. En local van en `.env` y en Railway van en **Variables** del servicio del backend. El remitente debe estar verificado en la región configurada. Si Amazon SES está en sandbox, cada destinatario de prueba también debe estar verificado en esa región. Usá las mismas credenciales del backend para todos los envíos.
+| Entorno | Variables |
+| :--- | :--- |
+| Backend en Railway | `RECEIPT_FUNCTION_URL` con la URL completa de la función y `RECEIPT_FUNCTION_SECRET` con el secreto compartido. |
+| Función en Vercel | `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL` y el mismo `RECEIPT_FUNCTION_SECRET`. Configuralas como variables del servidor, sin prefijo `VITE_`. |
 
-El estado se guarda en `transactions.email_status`. Empieza en `pending`, pasa a `sent` cuando SES acepta el envío y a `failed` si se agotan los intentos. El estado `sent` confirma la aceptación por SES. Para probar la entrega, revisá la bandeja del destinatario después de una operación nueva.
+Publicá primero la función en Vercel y después desplegá el backend con la URL y el secreto. Para probar desde el backend local, configurá los dos valores de Railway en el `.env` local.
+
+Railway llama a `POST /api/transaction-receipt` con `Authorization: Bearer <RECEIPT_FUNCTION_SECRET>` y un cuerpo JSON con `transactionId`, `recipientEmail`, `subject`, `text` y `html`. La función devuelve `204` cuando SES acepta el correo. El remitente debe estar verificado en la región de SES. En sandbox, también debe estar verificado el destinatario.
+
+El estado queda en `transactions.email_status`. Empieza en `pending`, pasa a `sent` al recibir la confirmación de Vercel y a `failed` si no se confirma el envío. El backend solo reintenta ante un `429` explícito. Para comprobar la entrega, hacé una operación nueva y revisá la bandeja del destinatario.
 
 ---
 
@@ -398,7 +405,7 @@ for migration in src/database/migrations/*.sql; do
 done
 ```
 
-Si la base ya existe, aplicá únicamente las migraciones pendientes. La `004` crea el historial de transacciones y las claves de idempotencia. La `005` habilita los tipos de movimiento `deposit` y `transfer`.
+Si la base ya existe, aplicá únicamente las migraciones pendientes. La `004` crea el historial de transacciones y las claves de idempotencia. La `005` habilita los tipos de movimiento `deposit` y `transfer`. La `006` asigna un alias único a las billeteras. La `007` crea las notificaciones de la campanita y agrega la preferencia por usuario.
 
 ### 6. Iniciar el Servidor en Desarrollo
 ```bash
