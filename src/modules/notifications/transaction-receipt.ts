@@ -1,14 +1,21 @@
+import { createHash } from 'node:crypto';
 import type { TransactionResponsePayload, TransactionType } from '../transactions/transactions.repository.js';
 
 const operationLabels: Record<TransactionType, string> = {
   buy: 'Compra',
   sell: 'Venta',
   convert: 'Conversión',
-  deposit: 'Depósito simulado',
+  deposit: 'Depósito',
   transfer: 'Transferencia interna',
 };
 
-const logoUrl = 'https://confident-spontaneity-production-56d0a534.up.railway.app/assets/auria-wallet-logo.png';
+const currencyNames: Record<string, string> = {
+  ARS: 'pesos argentinos',
+  USD: 'dólares',
+  EUR: 'euros',
+};
+
+const logoUrl = 'https://auriawallet-frontend.vercel.app/auria-logo.png';
 const receiptDateTime = new Intl.DateTimeFormat('es-AR', {
   dateStyle: 'long',
   timeStyle: 'short',
@@ -34,8 +41,16 @@ function formatAmount(amount: string, currency: string): string {
   return `${currency} ${grouped},${(decimal ?? '').padEnd(2, '0')}`;
 }
 
+function shortReference(transactionId: string): string {
+  const digest = createHash('sha256').update(transactionId).digest();
+  return String(digest.readUInt32BE(0) % 100_000).padStart(5, '0');
+}
+
 export function createTransactionReceipt(transaction: TransactionResponsePayload) {
-  const operation = operationLabels[transaction.type];
+  const currencyName = currencyNames[transaction.toCurrency] ?? transaction.toCurrency;
+  const operation = transaction.type === 'deposit'
+    ? `Depósito de ${currencyName}`
+    : operationLabels[transaction.type];
   const debit = ['Importe debitado de tu billetera', formatAmount(transaction.amountDebited, transaction.fromCurrency)] as const;
   const credit = ['Importe acreditado en tu billetera', formatAmount(transaction.amountCredited, transaction.toCurrency)] as const;
   const primary = transaction.type === 'transfer' ? debit : credit;
@@ -46,7 +61,7 @@ export function createTransactionReceipt(transaction: TransactionResponsePayload
       ? [['Tasa de cambio', transaction.exchangeRate] as const]
       : []),
     ['Fecha y hora (Argentina)', receiptDateTime.format(new Date(transaction.createdAt))] as const,
-    ['Identificador', transaction.transactionId] as const,
+    ['Referencia corta', shortReference(transaction.transactionId)] as const,
   ];
 
   return {
