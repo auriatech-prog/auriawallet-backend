@@ -108,7 +108,7 @@ export async function generateChatReply(
     );
 
     const generationPromise = ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
       contents: prompt,
       config: {
         systemInstruction: DEFENSIVE_SYSTEM_INSTRUCTION,
