@@ -15,7 +15,6 @@ const currencyNames: Record<string, string> = {
   EUR: 'euros',
 };
 
-const logoUrl = 'https://auriawallet-frontend.vercel.app/auria-logo.png';
 const receiptDateTime = new Intl.DateTimeFormat('es-AR', {
   dateStyle: 'long',
   timeStyle: 'short',
@@ -61,7 +60,7 @@ export function createTransactionReceipt(transaction: TransactionResponsePayload
       ? [['Tasa de cambio', transaction.exchangeRate] as const]
       : []),
     ['Fecha y hora (Argentina)', receiptDateTime.format(new Date(transaction.createdAt))] as const,
-    ['Referencia corta', shortReference(transaction.transactionId)] as const,
+    ['ID de operación', shortReference(transaction.transactionId)] as const,
   ];
 
   return {
@@ -78,7 +77,7 @@ export function createTransactionReceipt(transaction: TransactionResponsePayload
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border:1px solid #e2e7df;border-radius:16px">
       <tr><td style="background:#0e3828;color:#fff;padding:22px 24px;border-radius:15px 15px 0 0">
         <table role="presentation" cellspacing="0" cellpadding="0"><tr>
-          <td><img src="${logoUrl}" alt="" width="30" height="30" style="display:block"></td>
+          <td><img src="cid:auria-wallet-logo" alt="" width="30" height="30" style="display:block"></td>
           <td style="padding-left:10px;font-size:20px;font-weight:bold;color:#fff">Auria Wallet</td>
         </tr></table>
       </td></tr>
