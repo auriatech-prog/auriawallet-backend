@@ -77,7 +77,7 @@ export function createTransactionReceipt(transaction: TransactionResponsePayload
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border:1px solid #e2e7df;border-radius:16px">
       <tr><td style="background:#0e3828;color:#fff;padding:22px 24px;border-radius:15px 15px 0 0">
         <table role="presentation" cellspacing="0" cellpadding="0"><tr>
-          <td><img src="cid:auria-wallet-logo" alt="" width="30" height="30" style="display:block"></td>
+          <td aria-hidden="true" width="30" height="28" style="width:30px;height:28px;background:linear-gradient(79deg,transparent 14%,#c9f26b 14%,#c9f26b 36%,transparent 36%,transparent 47%,#c9f26b 47%,#c9f26b 69%,transparent 69%)">&nbsp;</td>
           <td style="padding-left:10px;font-size:20px;font-weight:bold;color:#fff">Auria Wallet</td>
         </tr></table>
       </td></tr>
