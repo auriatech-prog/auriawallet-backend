@@ -9,6 +9,13 @@ const operationLabels: Record<TransactionType, string> = {
 };
 
 const logoUrl = 'https://confident-spontaneity-production-56d0a534.up.railway.app/assets/auria-wallet-logo.png';
+const receiptDateTime = new Intl.DateTimeFormat('es-AR', {
+  dateStyle: 'long',
+  timeStyle: 'short',
+  timeZone: 'America/Argentina/Buenos_Aires',
+  hourCycle: 'h23',
+});
+
 const htmlEntities: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',
@@ -38,7 +45,7 @@ export function createTransactionReceipt(transaction: TransactionResponsePayload
     ...(transaction.fromCurrency !== transaction.toCurrency
       ? [['Tasa de cambio', transaction.exchangeRate] as const]
       : []),
-    ['Fecha (UTC)', transaction.createdAt] as const,
+    ['Fecha y hora (Argentina)', receiptDateTime.format(new Date(transaction.createdAt))] as const,
     ['Identificador', transaction.transactionId] as const,
   ];
 
