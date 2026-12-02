@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
@@ -24,11 +23,6 @@ app.use(express.json());
 
 app.get('/health', (_req, res) => {
   res.status(200).json({ status: 'ok' });
-});
-
-app.get('/assets/auria-wallet-logo.png', (_req, res) => {
-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-  res.sendFile(fileURLToPath(new URL('../public/auria-wallet-logo.png', import.meta.url)));
 });
 
 app.use('/api/auth', authRouter);
