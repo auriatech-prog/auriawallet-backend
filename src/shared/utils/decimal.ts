@@ -34,17 +34,6 @@ export function multiplyMoney(amount: Decimal.Value, rate: Decimal.Value): strin
 }
 
 /**
- * Divide monto entre tasa y redondea a 2 decimales
- */
-export function divideMoney(amount: Decimal.Value, rate: Decimal.Value): string {
-  const divisor = new Decimal(rate);
-  if (divisor.isZero()) {
-    throw new Error("La tasa de cambio no puede ser cero");
-  }
-  return new Decimal(amount).div(divisor).toFixed(2);
-}
-
-/**
  * Suma dos montos exactos
  */
 export function addMoney(a: Decimal.Value, b: Decimal.Value): string {

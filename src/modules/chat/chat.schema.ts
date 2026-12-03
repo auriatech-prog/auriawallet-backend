@@ -12,5 +12,3 @@ export const chatMessageSchema = z.object({
     .min(1, "El mensaje no puede estar vacío.")
     .max(1000, "El mensaje no puede superar los 1000 caracteres."),
 });
-
-export type ChatMessageInput = z.infer<typeof chatMessageSchema>;

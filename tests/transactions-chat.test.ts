@@ -12,7 +12,7 @@ const mockQuery = vi.fn();
 const mockRelease = vi.fn();
 const mockConnect = vi.fn();
 
-vi.mock("../src/database/db.js", () => ({
+vi.mock("../src/config/database.js", () => ({
   pool: {
     connect: () => mockConnect(),
     query: (...args: unknown[]) => mockQuery(...args),

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { pool } from "../../database/db.js";
+import { pool } from "../../config/database.js";
 
 export type CurrencyCode = "ARS" | "USD" | "EUR";
 export type TransactionType = "buy" | "sell" | "convert" | "deposit" | "transfer";
