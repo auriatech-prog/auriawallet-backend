@@ -128,6 +128,41 @@ describe("transaction repository idempotency and locking", () => {
     expect(query).toHaveBeenLastCalledWith("ROLLBACK");
   });
 
+  it("records separate notifications for the sender and recipient of a transfer", async () => {
+    query.mockResolvedValue({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: "wallet-1" }] })
+      .mockResolvedValueOnce({ rows: [{ id: "wallet-2" }] })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rows: [{ amount: "20.00" }] })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rows: [{ id: "tx-3", created_at: new Date() }] });
+
+    await expect(executeAtomicOperation({
+      ...input,
+      endpoint: "POST /api/transactions/transfer",
+      type: "transfer",
+      recipientEmail: "destinatario@example.com",
+      recipientAlias: undefined,
+      toCurrency: "USD",
+      amountCredited: "10.00",
+      exchangeRate: "1",
+    })).resolves.toMatchObject({ statusCode: 201 });
+
+    const alerts = query.mock.calls.filter(([sql]) => sql.includes("INSERT INTO notifications"));
+    expect(alerts).toEqual([
+      [expect.stringContaining("u.in_app_notifications_enabled"), [
+        "wallet-2", "Recibiste una transferencia", "Se acreditaron 10.00 USD en tu billetera.",
+      ]],
+      [expect.stringContaining("u.in_app_notifications_enabled"), [
+        "wallet-1", "Enviaste una transferencia", "Enviaste 10.00 USD desde tu billetera.",
+      ]],
+    ]);
+    expect(query).toHaveBeenLastCalledWith("COMMIT");
+  });
+
   it("locks both currency balances in alphabetical order before applying changes", async () => {
     query
       .mockResolvedValueOnce({})
@@ -152,7 +187,7 @@ describe("transaction repository idempotency and locking", () => {
     expect(lockCall[0]).toContain("FOR UPDATE");
     expect(lockCall[1][1]).toEqual(["EUR", "USD"]);
     expect(result.statusCode).toBe(201);
-    expect(query).toHaveBeenNthCalledWith(9, expect.stringContaining("INSERT INTO idempotency_keys"), [
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO idempotency_keys"), [
       input.userId, input.idempotencyKey, input.endpoint, expect.any(String), 200, JSON.stringify(result.body),
     ]);
     expect(query).toHaveBeenLastCalledWith("COMMIT");
