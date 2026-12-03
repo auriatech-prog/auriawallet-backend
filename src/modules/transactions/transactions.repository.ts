@@ -1,8 +1,16 @@
 import { createHash } from "node:crypto";
-import { pool } from "../../database/db.js";
+import { pool } from "../../config/database.js";
 
 export type CurrencyCode = "ARS" | "USD" | "EUR";
 export type TransactionType = "buy" | "sell" | "convert" | "deposit" | "transfer";
+
+const operationNotificationTitles: Record<TransactionType, string> = {
+  buy: "Compra realizada",
+  sell: "Venta realizada",
+  convert: "Conversión realizada",
+  deposit: "Depósito acreditado",
+  transfer: "Enviaste una transferencia",
+};
 
 export interface TransactionResponsePayload {
   transactionId: string;
@@ -207,20 +215,38 @@ export async function executeAtomicOperation(
       input.amountDebited,
       input.type === "transfer" ? "0.00" : input.amountCredited,
     );
-    if (input.type === "transfer") {
-      await insertMovement(creditWalletId, "0.00", input.amountCredited);
-      await client.query(
-        `INSERT INTO notifications (user_id, title, message, category)
-         SELECT u.id, 'Recibiste una transferencia', $2, 'transaction'
-         FROM wallets AS w
-         JOIN users AS u ON u.id = w.user_id
-         WHERE w.id = $1 AND u.in_app_notifications_enabled`,
-        [creditWalletId, `Se acreditaron ${input.amountCredited} ${input.toCurrency} en tu billetera.`],
-      );
-    }
     if (!row) {
       throw new Error("El registro no devolvió la transacción creada");
     }
+
+    const insertNotification = (targetWalletId: string, title: string, message: string) => client.query(
+      `INSERT INTO notifications (user_id, title, message, category)
+       SELECT u.id, $2, $3, 'transaction'
+       FROM wallets AS w
+       JOIN users AS u ON u.id = w.user_id
+       WHERE w.id = $1 AND u.in_app_notifications_enabled`,
+      [targetWalletId, title, message],
+    );
+
+    const debitAmount = `${input.amountDebited} ${input.fromCurrency}`;
+    const creditAmount = `${input.amountCredited} ${input.toCurrency}`;
+    if (input.type === "transfer") {
+      await insertMovement(creditWalletId, "0.00", input.amountCredited);
+      await insertNotification(
+        creditWalletId,
+        "Recibiste una transferencia",
+        `Se acreditaron ${creditAmount} en tu billetera.`,
+      );
+    }
+
+    const operationMessage = {
+      buy: `Compraste ${creditAmount} con ${debitAmount}.`,
+      sell: `Vendiste ${debitAmount} y recibiste ${creditAmount}.`,
+      convert: `Convertiste ${debitAmount} a ${creditAmount}.`,
+      deposit: `Se acreditaron ${creditAmount} en tu billetera.`,
+      transfer: `Enviaste ${debitAmount} desde tu billetera.`,
+    }[input.type];
+    await insertNotification(walletId, operationNotificationTitles[input.type], operationMessage);
 
     const body: TransactionResponsePayload = {
       transactionId: row.id,

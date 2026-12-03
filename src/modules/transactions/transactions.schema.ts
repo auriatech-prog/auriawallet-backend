@@ -94,4 +94,3 @@ export const listTransactionsQuerySchema = z.object({
 export type BuyTransactionInput = z.infer<typeof buyTransactionSchema>;
 export type SellTransactionInput = z.infer<typeof sellTransactionSchema>;
 export type ConvertTransactionInput = z.infer<typeof convertTransactionSchema>;
-export type ListTransactionsQuery = z.infer<typeof listTransactionsQuerySchema>;

@@ -390,7 +390,7 @@ CORS_ORIGIN=http://localhost:5173
 # Proveedores de cotizaciones
 EXCHANGE_RATE_API_URL=https://open.er-api.com/v6/latest
 FRANKFURTER_API_URL=https://api.frankfurter.app
-EXCHANGE_RATE_CACHE_TTL_MS=300000
+EXCHANGE_RATE_CACHE_TTL_MINUTES=5
 ```
 
 ### 5. Aplicar Migraciones en PostgreSQL
